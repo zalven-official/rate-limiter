@@ -2,6 +2,10 @@ export const LIMIT = 5
 export const WINDOW_MS = 5000
 // Refill / leak rate expressed per millisecond so both algorithms allow LIMIT per WINDOW_MS.
 const RATE_PER_MS = LIMIT / WINDOW_MS
+// GCRA: each accepted request advances the TAT by one emission interval; the burst tolerance
+// is LIMIT intervals, so LIMIT requests can arrive at once and the sustained rate is LIMIT per WINDOW_MS.
+export const EMISSION_MS = WINDOW_MS / LIMIT
+export const TOLERANCE_MS = WINDOW_MS
 
 export type AlgoId =
   | 'fixed-window'
@@ -9,6 +13,7 @@ export type AlgoId =
   | 'sliding-counter'
   | 'token-bucket'
   | 'leaky-bucket'
+  | 'gcra'
 
 export type LimiterState =
   | { kind: 'fixed-window'; windowStart: number; count: number }
@@ -16,6 +21,7 @@ export type LimiterState =
   | { kind: 'sliding-counter'; currentStart: number; current: number; previous: number }
   | { kind: 'token-bucket'; tokens: number; last: number }
   | { kind: 'leaky-bucket'; level: number; last: number }
+  | { kind: 'gcra'; tat: number }
 
 export interface AlgorithmInfo {
   id: AlgoId
@@ -61,6 +67,13 @@ export const ALGORITHMS: AlgorithmInfo[] = [
     pros: 'Smooths traffic into a constant output rate.',
     cons: 'Bursts are not allowed, so latency can rise if queued.',
   },
+  {
+    id: 'gcra',
+    name: 'Generic Cell Rate Algorithm',
+    summary: 'Tracks a single theoretical arrival time (TAT). A request is allowed while TAT stays within a burst tolerance of now.',
+    pros: 'One timestamp per key, exact and smooth, and no periodic reset.',
+    cons: 'Harder to reason about than a counter; the tolerance has to be set correctly.',
+  },
 ]
 
 export const createState = (id: AlgoId, now: number): LimiterState => {
@@ -75,6 +88,8 @@ export const createState = (id: AlgoId, now: number): LimiterState => {
       return { kind: 'token-bucket', tokens: LIMIT, last: now }
     case 'leaky-bucket':
       return { kind: 'leaky-bucket', level: 0, last: now }
+    case 'gcra':
+      return { kind: 'gcra', tat: now }
   }
 }
 
@@ -108,6 +123,8 @@ export function roll(state: LimiterState, now: number): LimiterState {
       const level = Math.max(0, state.level - (now - state.last) * RATE_PER_MS)
       return { ...state, level, last: now }
     }
+    case 'gcra':
+      return state
   }
 }
 
@@ -135,5 +152,10 @@ export function consume(state: LimiterState, now: number): { state: LimiterState
     case 'leaky-bucket':
       if (state.level + 1 <= LIMIT) return { state: { ...state, level: state.level + 1 }, allowed: true }
       return { state, allowed: false }
+    case 'gcra': {
+      const next = Math.max(now, state.tat) + EMISSION_MS
+      if (next - now <= TOLERANCE_MS) return { state: { kind: 'gcra', tat: next }, allowed: true }
+      return { state, allowed: false }
+    }
   }
 }

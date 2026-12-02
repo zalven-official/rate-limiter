@@ -1,6 +1,6 @@
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { ALGORITHMS, LIMIT, WINDOW_MS, type AlgoId, type LimiterState } from '@/lib/limiters'
+import { ALGORITHMS, EMISSION_MS, LIMIT, TOLERANCE_MS, WINDOW_MS, type AlgoId, type LimiterState } from '@/lib/limiters'
 import type { LimiterRun } from '@/lib/simulation'
 import { cn } from '@/lib/utils'
 import { TrafficLane } from '@/components/TrafficLane'
@@ -19,6 +19,7 @@ const BORDER: Record<AlgoId, string> = {
   'sliding-counter': 'border-t-violet-400',
   'token-bucket': 'border-t-cyan-400',
   'leaky-bucket': 'border-t-rose-400',
+  'gcra': 'border-t-sky-400',
 }
 
 function Bar({ percent, className }: { percent: number; className?: string }) {
@@ -147,6 +148,30 @@ function LeakyBucketVisual({ state }: { state: Extract<LimiterState, { kind: 'le
 }
 
 
+function GcraVisual({ state, now }: { state: Extract<LimiterState, { kind: 'gcra' }>; now: number }) {
+  const ahead = Math.max(0, state.tat - now)
+  const available = Math.max(0, Math.floor((TOLERANCE_MS - ahead) / EMISSION_MS))
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-5 gap-2">
+        {Array.from({ length: LIMIT }, (_, i) => (
+          <div
+            key={i}
+            className={cn(
+              'h-10 rounded-md border transition-colors duration-300',
+              i < LIMIT - available ? 'border-sky-400 bg-sky-400' : 'border-dashed border-muted-foreground/40',
+            )}
+          />
+        ))}
+      </div>
+      <Bar percent={(ahead / TOLERANCE_MS) * 100} className="bg-sky-400" />
+      <p className="text-xs text-muted-foreground">
+        {available}/{LIMIT} requests available · TAT is {(ahead / 1000).toFixed(1)}s ahead of now
+      </p>
+    </div>
+  )
+}
+
 function Visual({ run, now }: { run: LimiterRun; now: number }) {
   const s = run.state
   switch (s.kind) {
@@ -160,6 +185,8 @@ function Visual({ run, now }: { run: LimiterRun; now: number }) {
       return <TokenBucketVisual state={s} />
     case 'leaky-bucket':
       return <LeakyBucketVisual state={s} />
+    case 'gcra':
+      return <GcraVisual state={s} now={now} />
   }
 }
 
