@@ -128,23 +128,19 @@ function TokenBucketVisual({ state }: { state: Extract<LimiterState, { kind: 'to
   )
 }
 
-function LeakyBucketVisual({ state, now }: { state: Extract<LimiterState, { kind: 'leaky-bucket' }>; now: number }) {
-  const waiting = state.pending.filter((t) => t > now).length
+function LeakyBucketVisual({ state }: { state: Extract<LimiterState, { kind: 'leaky-bucket' }> }) {
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-5 gap-2">
-        {Array.from({ length: LIMIT }, (_, i) => (
+      <div className="flex h-24 items-end gap-2 rounded-md border p-2">
+        <div className="relative h-full flex-1 overflow-hidden rounded-b-xl rounded-t-sm border-2 border-foreground/40 bg-muted/50">
           <div
-            key={i}
-            className={cn(
-              'h-10 rounded-md border transition-colors duration-300',
-              i < waiting ? 'border-rose-400 bg-rose-400' : 'border-dashed border-muted-foreground/40',
-            )}
+            className="absolute inset-x-0 bottom-0 bg-rose-400 transition-all duration-150 ease-linear"
+            style={{ height: `${clamp((state.level / LIMIT) * 100)}%` }}
           />
-        ))}
+        </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        Queue {waiting} / {LIMIT} · serves 1 every 1s
+        Level {state.level.toFixed(1)} / {LIMIT} · drains 1 every 1s
       </p>
     </div>
   )
@@ -163,7 +159,7 @@ function Visual({ run, now }: { run: LimiterRun; now: number }) {
     case 'token-bucket':
       return <TokenBucketVisual state={s} />
     case 'leaky-bucket':
-      return <LeakyBucketVisual state={s} now={now} />
+      return <LeakyBucketVisual state={s} />
   }
 }
 

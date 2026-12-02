@@ -7,8 +7,6 @@ export interface Decision {
   seq: number
   t: number
   allowed: boolean
-  /** For queued limiters: when an accepted request actually gets served. */
-  servedAt?: number
 }
 
 export interface LimiterRun {
@@ -47,7 +45,7 @@ function sendRequests(sim: SimState, count: number): SimState {
         state: result.state,
         allowed: run.allowed + (result.allowed ? 1 : 0),
         denied: run.denied + (result.allowed ? 0 : 1),
-        decisions: [...run.decisions, { seq: sim.seq + i, t: sim.now, allowed: result.allowed, servedAt: result.servedAt }].slice(-MAX_DECISIONS),
+        decisions: [...run.decisions, { seq: sim.seq + i, t: sim.now, allowed: result.allowed }].slice(-MAX_DECISIONS),
       }
     }
     runs[a.id] = run

@@ -1,9 +1,7 @@
 export const LIMIT = 5
 export const WINDOW_MS = 5000
-// Refill rate expressed per millisecond so the token bucket allows LIMIT per WINDOW_MS.
+// Refill / leak rate expressed per millisecond so both algorithms allow LIMIT per WINDOW_MS.
 const RATE_PER_MS = LIMIT / WINDOW_MS
-// The leaky bucket serves one queued request per slot, so LIMIT requests drain per WINDOW_MS.
-const SERVE_MS = WINDOW_MS / LIMIT
 
 export type AlgoId =
   | 'fixed-window'
@@ -17,7 +15,7 @@ export type LimiterState =
   | { kind: 'sliding-log'; timestamps: number[] }
   | { kind: 'sliding-counter'; currentStart: number; current: number; previous: number }
   | { kind: 'token-bucket'; tokens: number; last: number }
-  | { kind: 'leaky-bucket'; pending: number[]; nextSlot: number }
+  | { kind: 'leaky-bucket'; level: number; last: number }
 
 export interface AlgorithmInfo {
   id: AlgoId
@@ -59,9 +57,9 @@ export const ALGORITHMS: AlgorithmInfo[] = [
   {
     id: 'leaky-bucket',
     name: 'Leaky Bucket',
-    summary: 'Accepted requests wait in a queue and are served at a constant rate. Requests are rejected when the queue is full.',
+    summary: 'Requests fill a bucket that drains at a constant rate. Requests are rejected when it overflows.',
     pros: 'Smooths traffic into a constant output rate.',
-    cons: 'Bursts wait in the queue, so latency can rise.',
+    cons: 'Bursts are not allowed, so latency can rise if queued.',
   },
 ]
 
@@ -76,7 +74,7 @@ export const createState = (id: AlgoId, now: number): LimiterState => {
     case 'token-bucket':
       return { kind: 'token-bucket', tokens: LIMIT, last: now }
     case 'leaky-bucket':
-      return { kind: 'leaky-bucket', pending: [], nextSlot: now }
+      return { kind: 'leaky-bucket', level: 0, last: now }
   }
 }
 
@@ -106,16 +104,15 @@ export function roll(state: LimiterState, now: number): LimiterState {
       const tokens = Math.min(LIMIT, state.tokens + (now - state.last) * RATE_PER_MS)
       return { ...state, tokens, last: now }
     }
-    case 'leaky-bucket':
-      return { ...state, pending: state.pending.filter((t) => t > now) }
+    case 'leaky-bucket': {
+      const level = Math.max(0, state.level - (now - state.last) * RATE_PER_MS)
+      return { ...state, level, last: now }
+    }
   }
 }
 
 /** Attempts to consume capacity for one request at `now`. Expects a rolled state. */
-export function consume(
-  state: LimiterState,
-  now: number,
-): { state: LimiterState; allowed: boolean; servedAt?: number } {
+export function consume(state: LimiterState, now: number): { state: LimiterState; allowed: boolean } {
   switch (state.kind) {
     case 'fixed-window':
       if (state.count < LIMIT) return { state: { ...state, count: state.count + 1 }, allowed: true }
@@ -135,15 +132,8 @@ export function consume(
     case 'token-bucket':
       if (state.tokens >= 1) return { state: { ...state, tokens: state.tokens - 1 }, allowed: true }
       return { state, allowed: false }
-    case 'leaky-bucket': {
-      if (state.pending.length >= LIMIT) return { state, allowed: false }
-      // Each queued request is served one slot after the previous one, never before `now`.
-      const servedAt = Math.max(now, state.nextSlot)
-      return {
-        state: { ...state, pending: [...state.pending, servedAt], nextSlot: servedAt + SERVE_MS },
-        allowed: true,
-        servedAt,
-      }
-    }
+    case 'leaky-bucket':
+      if (state.level + 1 <= LIMIT) return { state: { ...state, level: state.level + 1 }, allowed: true }
+      return { state, allowed: false }
   }
 }
